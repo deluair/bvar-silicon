@@ -1,0 +1,257 @@
+{
+  "dataset": "US Quarterly 8-Variable Macroeconomic Panel (Canonical GLP 2015 / Smets-Wouters BVAR)",
+  "data_provenance": "PRIMARY_SOURCE_FRED",
+  "retrieved_utc": "2026-12-24T13:53:22Z",
+  "sample_start": "1959Q1",
+  "estimation_start": "1960Q1",
+  "sample_end": "2025Q3",
+  "end_of_sample_audit": {
+    "contiguous_stop_quarter": "2025Q4",
+    "series_missing_at_stop_quarter": [
+      "UNRATE"
+    ],
+    "trailing_quarters_after_gap_not_spliced": [
+      "2026Q1",
+      "2026Q2",
+      "2026Q3"
+    ],
+    "policy": "Zero silent deletion or interpolation; sample terminates at last contiguous complete quarter."
+  },
+  "T": 267,
+  "K": 8,
+  "p": 4,
+  "T_eff": 263,
+  "M": 33,
+  "d0": 10,
+  "vc_intercept": 10000.0,
+  "n_grid": 500,
+  "grid_axes": {
+    "lambda_count": 20,
+    "lambda_range": [
+      0.05,
+      2.0
+    ],
+    "alpha_decay": [
+      1.0,
+      1.5,
+      2.0,
+      2.5,
+      3.0
+    ],
+    "mu_soc": [
+      0.2,
+      0.5,
+      1.0,
+      2.0,
+      5.0
+    ],
+    "delta_sur": 1.0
+  },
+  "n_draws": 2000,
+  "H_irf": 20,
+  "H_fcst": 12,
+  "seed_hex": "0x4256415220261224",
+  "variables": [
+    {
+      "index": 0,
+      "fred_id": "GDPC1",
+      "frequency": "quarterly",
+      "transform": "dlog400",
+      "name": "gdp_growth",
+      "unit": "Annualized % Real GDP growth (400 * dln GDPC1)",
+      "prior_own_lag1_delta": 0.0
+    },
+    {
+      "index": 1,
+      "fred_id": "PCECC96",
+      "frequency": "quarterly",
+      "transform": "dlog400",
+      "name": "pce_growth",
+      "unit": "Annualized % Real PCE growth (400 * dln PCECC96)",
+      "prior_own_lag1_delta": 0.0
+    },
+    {
+      "index": 2,
+      "fred_id": "GPDIC1",
+      "frequency": "quarterly",
+      "transform": "dlog400",
+      "name": "inv_growth",
+      "unit": "Annualized % Real Investment growth (400 * dln GPDIC1)",
+      "prior_own_lag1_delta": 0.0
+    },
+    {
+      "index": 3,
+      "fred_id": "GDPDEF",
+      "frequency": "quarterly",
+      "transform": "dlog400",
+      "name": "inflation",
+      "unit": "Annualized % GDP Deflator inflation (400 * dln GDPDEF)",
+      "prior_own_lag1_delta": 0.0
+    },
+    {
+      "index": 4,
+      "fred_id": "PAYEMS",
+      "frequency": "monthly",
+      "transform": "dlog400",
+      "name": "payroll_growth",
+      "unit": "Annualized % Nonfarm Payroll growth (400 * dln PAYEMS)",
+      "prior_own_lag1_delta": 0.0
+    },
+    {
+      "index": 5,
+      "fred_id": "UNRATE",
+      "frequency": "monthly",
+      "transform": "level",
+      "name": "unrate",
+      "unit": "Quarterly mean Civilian Unemployment Rate (%)",
+      "prior_own_lag1_delta": 1.0
+    },
+    {
+      "index": 6,
+      "fred_id": "FEDFUNDS",
+      "frequency": "monthly",
+      "transform": "level",
+      "name": "fedfunds",
+      "unit": "Quarterly mean Effective Federal Funds Rate (%)",
+      "prior_own_lag1_delta": 1.0
+    },
+    {
+      "index": 7,
+      "fred_id": "GS10",
+      "frequency": "monthly",
+      "transform": "level",
+      "name": "gs10",
+      "unit": "Quarterly mean 10-Year Treasury Yield (%)",
+      "prior_own_lag1_delta": 1.0
+    }
+  ],
+  "sources": {
+    "GDPC1": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GDPC1",
+      "raw_file": "data/raw/GDPC1.csv",
+      "frequency": "quarterly",
+      "bytes": 6548,
+      "sha256": "f7b5194e63855ae6fa2b9aa7283ada764d3f1437884ab89dbafca4e13f1e0f79",
+      "complete_quarters": 319,
+      "first_complete_quarter": "1947Q1",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": []
+    },
+    "PCECC96": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCECC96",
+      "raw_file": "data/raw/PCECC96.csv",
+      "frequency": "quarterly",
+      "bytes": 6498,
+      "sha256": "bcbf5850252ca1d39e6eee39ee5bc6b33410b386dca5f4dee5dbd176d744a4f9",
+      "complete_quarters": 319,
+      "first_complete_quarter": "1947Q1",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": []
+    },
+    "GPDIC1": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GPDIC1",
+      "raw_file": "data/raw/GPDIC1.csv",
+      "frequency": "quarterly",
+      "bytes": 6261,
+      "sha256": "9d6657e682a38eff19415d1d9c3a47c61db8f0bcb5790e1b6ada26113001d18f",
+      "complete_quarters": 319,
+      "first_complete_quarter": "1947Q1",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": []
+    },
+    "GDPDEF": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GDPDEF",
+      "raw_file": "data/raw/GDPDEF.csv",
+      "frequency": "quarterly",
+      "bytes": 5803,
+      "sha256": "d6225260f5085dda5478aa736f24ed9b353867f5047f04e83296a1c52ffa1f8e",
+      "complete_quarters": 319,
+      "first_complete_quarter": "1947Q1",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": []
+    },
+    "PAYEMS": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PAYEMS",
+      "raw_file": "data/raw/PAYEMS.csv",
+      "frequency": "monthly",
+      "bytes": 18441,
+      "sha256": "29bdd624081ff5b8fbe062c0ef67afc6107c523b4d42407e6f10f089d2b12ad1",
+      "complete_quarters": 351,
+      "first_complete_quarter": "1939Q1",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": [
+        "2026Q4 (2/3 months)"
+      ]
+    },
+    "UNRATE": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE",
+      "raw_file": "data/raw/UNRATE.csv",
+      "frequency": "monthly",
+      "bytes": 14241,
+      "sha256": "2e01edb288c3e74a52da35706133d763ec6b488b56d5edb51a0ef57fa01e7754",
+      "complete_quarters": 314,
+      "first_complete_quarter": "1948Q1",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [
+        "2025-10-01"
+      ],
+      "partial_quarters_excluded": [
+        "2025Q4 (2/3 months)",
+        "2026Q4 (2/3 months)"
+      ]
+    },
+    "FEDFUNDS": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=FEDFUNDS",
+      "raw_file": "data/raw/FEDFUNDS.csv",
+      "frequency": "monthly",
+      "bytes": 13991,
+      "sha256": "7e5e2231b51b81124cf04ec3b8bb9c0fa789fa61a18d0de72560683ab8c02849",
+      "complete_quarters": 289,
+      "first_complete_quarter": "1954Q3",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": [
+        "2026Q4 (2/3 months)"
+      ]
+    },
+    "GS10": {
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GS10",
+      "raw_file": "data/raw/GS10.csv",
+      "frequency": "monthly",
+      "bytes": 14238,
+      "sha256": "8c689104d326b3d239b5cfd4af2c6e6843aee6f8cb50d9476447a0adeaf8157a",
+      "complete_quarters": 294,
+      "first_complete_quarter": "1953Q2",
+      "last_complete_quarter": "2026Q3",
+      "missing_raw_dates": [],
+      "partial_quarters_excluded": [
+        "2026Q4 (2/3 months)"
+      ]
+    }
+  },
+  "outputs": {
+    "csv": {
+      "path": "data/us_macro_bvar.csv",
+      "bytes": 34374,
+      "sha256": "2cdf716604d3b1b4f0bcecce4a388a00fcdd5a3835cf79e06c658ac802d5028f"
+    },
+    "binary": {
+      "path": "data/bvar_input.bin",
+      "bytes": 33280,
+      "sha256": "f270a366df3dad14b40ca910f1f0a6396fd1526a64b5a411a9b52aa1e0adcf6d",
+      "format": "128B header + Y[T*K] + prior_delta[K] + grid[n_grid*4] (little-endian IEEE-754 FP64)"
+    }
+  },
+  "citations": [
+    "Litterman, R. B. (1986). Forecasting with Bayesian Vector Autoregressions \u2014 Five Years of Experience. Journal of Business & Economic Statistics, 4(1), 25-38.",
+    "Doan, T., Litterman, R., & Sims, C. (1984). Forecasting and Conditional Projection Using Realistic Prior Distributions. Econometric Reviews, 3(1), 1-100.",
+    "Sims, C. A., & Zha, T. (1998). Bayesian Methods for Dynamic Multivariate Models. International Economic Review, 39(4), 949-968.",
+    "Banbura, M., Giannone, D., & Reichlin, L. (2010). Large Bayesian Vector Auto Regressions. Journal of Applied Econometrics, 25(1), 71-92.",
+    "Giannone, D., Lenza, M., & Primiceri, G. E. (2015). Prior Selection for Vector Autoregressions. Review of Economics and Statistics, 97(2), 436-451."
+  ]
+}

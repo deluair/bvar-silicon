@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+data/*.out.bin
+data/tmp_*
+dist/bvar_c
+dist/bvar_c_simd
