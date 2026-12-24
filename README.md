@@ -154,6 +154,20 @@ uv run --with matplotlib --with numpy python3 scripts/make_chart.py
 python3 scripts/fetch_data.py --refetch
 ```
 
+---
+
+## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
+
+> **Empirical Verdict (bvar-silicon):** **No — Rust / C (LLVM) with explicit NEON intrinsics is strictly better here (`0.83×` vs matched NEON-C / LLVM).** LLVM (-O3 + <arm_neon.h>) beats hand-emitted ASM by 1.21× on dense Cholesky/Wishart/IRF matrix chains via superior instruction scheduling & loop unrolling. Because Rust (`rustc -C opt-level=3 -C target-cpu=native` + `std::arch::aarch64`) shares the same LLVM AArch64 backend as Clang `-O3 -mcpu=native`, Rust/C delivers faster execution, compile-time safety, `x86_64`/Linux portability, and easy multi-core scaling without raw assembly maintenance.
+
+| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
+| :--- | :--- | :--- | :--- | :--- |
+| **Primary Workload** (`GLP 500-grid NIW BVAR + 2,000 posterior IRFs`) | **`92.80 ms`** (`1.00×`) | `76.86 ms` (**`0.83×`**) | `84.46 ms` (`0.91×`) | 434.66 ms (`4.7×` vs Python/SciPy) |
+| **Binary Footprint & Imports** | **`33,143 B`**, `111` NEON/Q ops, **`0` libc/libm imports** | `51,128 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
+
+*Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
