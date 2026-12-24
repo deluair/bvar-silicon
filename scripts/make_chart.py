@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate publication-grade 3-panel editorial benchmark & BVAR posterior figure `assets/bvar_benchmark.png`."""
+"""Generate publication-grade 4-panel editorial benchmark & BVAR posterior figure `assets/bvar_benchmark.png`."""
 
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ def main() -> None:
         ax.plot(x_fan, p50, color=col, lw=2.2, label="Forecast Median")
         ax.set_xticks([-7, -3, 0, 4, 8, 12])
         ax.set_xticklabels(["23Q4", "24Q4", "25Q3", "+4Q", "+8Q", "+12Q"], fontsize=8.0)
-        ax.set_xlabel("Horizon (2025Q4–2028Q3 Out-of-Sample)", fontsize=8.6, labelpad=5)
+        ax.set_xlabel("Horizon (2025Q4–2028Q3 Revised-Vintage Projections)", fontsize=8.4, labelpad=5)
         ax.set_title(f"C{idx + 1}. Density Forecast: {label}", loc="left", fontsize=9.6, fontweight="bold", pad=7)
         if idx == 0:
             ax.legend(loc="upper left", fontsize=7.0, frameon=True, facecolor="#0F1724", edgecolor=grid_c)
@@ -188,9 +188,10 @@ def main() -> None:
         ("Python + SciPy + NumPy (independent reference oracle)", "python_scipy", slate, 1.0),
     ]
     y_pos = np.arange(len(rows), dtype=np.float64) * 1.15
-    grid_vals = [disp["grid"][r[1]]["median"] for r in rows]
-    sim_vals = [disp["sim"][r[1]]["median"] for r in rows]
-    tot_vals = [disp["compute"][r[1]]["median"] for r in rows]
+    mrb = res["timings_ms"]["median_run_breakdown"]
+    grid_vals = [mrb[r[1]]["grid_ms"] for r in rows]
+    sim_vals = [mrb[r[1]]["sim_ms"] for r in rows]
+    tot_vals = [mrb[r[1]]["compute_ms"] for r in rows]
 
     # Stacked horizontal bars: Stage 1+2 (500-pt GLP grid) + Stage 3+4 (2,000 NIW draws & quantiles)
     ax_d.barh(y_pos, grid_vals, height=0.42, color=[r[2] for r in rows], alpha=0.95, zorder=3, label="Stage 1+2: 500-pt GLP Grid")
@@ -253,7 +254,7 @@ def main() -> None:
         0.910,
         f"Real Primary-Source FRED 8-Variable US Macro Panel ({ds['sample_start']}–{ds['sample_end']}, T={ds['T']}, p={ds['p']}, M={ds['M']})  ·  "
         f"{ds['n_grid']}-Point Exact Marginal Likelihood Grid + {ds['n_draws']:,} NIW Posterior Draws  ·  "
-        f"{bi['total_bytes']:,} B Binary ({bi['instruction_count']:,} Insns, {bi['neon_opcode_count']} NEON Ops, 0 libc/libm)",
+        f"{bi['total_bytes']:,} B Binary ({bi['instruction_count']:,} Insns, {bi['neon_fp64_arith_opcodes']} NEON FP64 Arith Ops, 0 libc/libm)",
         ha="left",
         fontsize=9.4,
         color=txt_muted,
@@ -262,10 +263,10 @@ def main() -> None:
     p_py = par["arm64_vs_scipy"]
     p_cs = par["arm64_vs_c_simd_seeded_2000"]
     footer = (
-        f"Exact FP64 Parity Class A (ARM64 vs SciPy):  best_idx={opt['best_idx']}/500 exact  |  |best log_ml|={p_py['abs_best_log_ml']:.2e}  |  "
-        f"max rel log_ml (500 pts)={p_py['max_rel_log_ml_500']:.2e}  |  max|B_post|={p_py['max_abs_B_post']:.2e}  |  max|Omega|={p_py['max_abs_Omega_post']:.2e}\n"
-        f"Seeded 2,000-Draw Posterior Parity (ARM64 vs NEON-C):  max|IRF bands|={p_cs['max_abs_irf_bands']:.2e}  |  "
-        f"max|Forecast bands|={p_cs['max_abs_fcst_bands']:.2e}  |  max|log_ml (500 pts)|={p_cs['max_abs_log_ml_500']:.2e}"
+        f"Exact FP64 Parity Class A (ARM64 vs SciPy):  best_idx={opt['best_idx']}/500 exact  |  |Δlog_ml*|={p_py['abs_best_log_ml']:.2e} ({p_py['ulp_best_log_ml']} ULP)  |  "
+        f"max rel |Δlog_ml| (500 pts)={p_py['max_rel_log_ml_500']:.2e}  |  max|ΔB_post|={p_py['max_abs_B_post']:.2e}  |  max|ΔOmega|={p_py['max_abs_Omega_post']:.2e}\n"
+        f"Seeded 2,000-Draw Band Parity (ARM64 vs NEON-C):  max|ΔIRF bands|={p_cs['max_abs_irf_bands']:.2e}  |  "
+        f"max|ΔForecast bands|={p_cs['max_abs_fcst_bands']:.2e}  |  max|Δlog_ml (500 pts)|={p_cs['max_abs_log_ml_500']:.2e}"
     )
     fig.text(
         0.515,

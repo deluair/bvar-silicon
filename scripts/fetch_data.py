@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fetch real primary-source 8-variable US quarterly macroeconomic panel from FRED.
 
-Canonical Banbura-Giannone-Reichlin (2010) / Giannone-Lenza-Primiceri (2015) US macro BVAR panel:
+8-variable US quarterly macroeconomic BVAR panel from FRED (conjugate NIW Minnesota,
+BGR 2010 eq. 9 Sum-of-Coefficients, and Sims 1993 Single-Unit-Root framework):
   0. GDPC1    : Real Gross Domestic Product (Quarterly, Chained 2017 $, SAAR) -> 400 * dln(GDPC1) (ann. %)
   1. PCECC96  : Real Personal Consumption Expenditures (Quarterly, Chained 2017 $, SAAR) -> 400 * dln(PCECC96)
   2. GPDIC1   : Real Gross Private Domestic Investment (Quarterly, Chained 2017 $, SAAR) -> 400 * dln(GPDIC1)
@@ -11,8 +12,8 @@ Canonical Banbura-Giannone-Reichlin (2010) / Giannone-Lenza-Primiceri (2015) US 
   6. FEDFUNDS : Effective Federal Funds Rate (Monthly, Percent, NSA) -> quarterly mean (%)
   7. GS10     : 10-Year Treasury Constant Maturity Rate (Monthly, Percent, NSA) -> quarterly mean (%)
 
-Prior own-first-lag mean delta_i follows BGR (2010, Table 1): delta_i = 0 for differenced
-annualized growth rates (0..4) and delta_i = 1 for persistent level rates (5..7).
+Prior own-first-lag mean delta_i follows BGR (2010, data section & appendix): delta_i = 0
+for differenced annualized growth rates (0..4) and delta_i = 1 for persistent level rates (5..7).
 
 End-of-sample missingness is inspected explicitly and never silently dropped:
 the latest contiguous quarter with complete observations across all 8 series (3/3 months for
@@ -143,6 +144,7 @@ def main() -> None:
 
     raw_meta: dict[str, dict[str, object]] = {}
     parsed: dict[str, dict[tuple[int, int], float]] = {}
+    fetched_any = False
 
     for sid, freq, _xfm, _name, _desc, _delta in SERIES_SPEC:
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}"
@@ -150,6 +152,7 @@ def main() -> None:
         if args.refetch or not raw_path.exists():
             url, raw_b = fetch_fred_csv(sid)
             raw_path.write_bytes(raw_b)
+            fetched_any = True
         else:
             raw_b = raw_path.read_bytes()
         qmap, missing_dates, partial_qtrs = parse_series(raw_b, freq)
@@ -248,10 +251,22 @@ def main() -> None:
     bin_bytes = bytes(payload)
     bin_path.write_bytes(bin_bytes)
 
+    manifest_path = DATA_DIR / "manifest.json"
+    retrieved_utc: str | None = None
+    if not fetched_any and manifest_path.exists():
+        try:
+            existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(existing.get("retrieved_utc"), str):
+                retrieved_utc = existing["retrieved_utc"]
+        except (OSError, ValueError):
+            retrieved_utc = None
+    if retrieved_utc is None:
+        retrieved_utc = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     manifest = {
-        "dataset": "US Quarterly 8-Variable Macroeconomic Panel (Canonical GLP 2015 / Smets-Wouters BVAR)",
+        "dataset": "US Quarterly 8-Variable Macroeconomic Panel (FRED, BGR 2010 / GLP 2015 Conjugate NIW BVAR)",
         "data_provenance": "PRIMARY_SOURCE_FRED",
-        "retrieved_utc": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "retrieved_utc": retrieved_utc,
         "sample_start": records[0][0],
         "estimation_start": records[DEFAULT_P][0],
         "sample_end": records[-1][0],
@@ -309,12 +324,12 @@ def main() -> None:
         "citations": [
             "Litterman, R. B. (1986). Forecasting with Bayesian Vector Autoregressions — Five Years of Experience. Journal of Business & Economic Statistics, 4(1), 25-38.",
             "Doan, T., Litterman, R., & Sims, C. (1984). Forecasting and Conditional Projection Using Realistic Prior Distributions. Econometric Reviews, 3(1), 1-100.",
+            "Sims, C. A. (1993). A Nine-Variable Probabilistic Macroeconomic Forecasting Model. In Business Cycles, Indicators, and Forecasting, NBER/University of Chicago Press, 179-212.",
             "Sims, C. A., & Zha, T. (1998). Bayesian Methods for Dynamic Multivariate Models. International Economic Review, 39(4), 949-968.",
             "Banbura, M., Giannone, D., & Reichlin, L. (2010). Large Bayesian Vector Auto Regressions. Journal of Applied Econometrics, 25(1), 71-92.",
             "Giannone, D., Lenza, M., & Primiceri, G. E. (2015). Prior Selection for Vector Autoregressions. Review of Economics and Statistics, 97(2), 436-451.",
         ],
     }
-    manifest_path = DATA_DIR / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {csv_path} ({T} quarters: {records[0][0]}..{records[-1][0]}, K={K}, T_eff={T-DEFAULT_P})")
     print(f"Stopped before {cur[0]}Q{cur[1]} (missing: {missing_at_stop}; trailing not spliced: {len(trailing_common)})")

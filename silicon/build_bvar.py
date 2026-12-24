@@ -45,7 +45,7 @@ from silicon.runtime_helpers import (
 MAGIC_IN = 0x4256415230303031
 MAGIC_OUT = 0x425641524F555431
 
-# Global context struct offsets (base pointer pinned in x28; 512 bytes allocated via SYS_mmap)
+# Global context struct offsets (base pointer pinned in x28; 768 bytes allocated via SYS_mmap)
 CTX_IN_PTR = 0
 CTX_Y_RAW = 8
 CTX_PRIOR_DELTA = 16
@@ -149,6 +149,8 @@ def _add_constants(asm: Arm64Asm) -> None:
     asm.add_f64_const("c_mt_squeeze", 0.0331)
     asm.add_f64_const("c_sqrt2", math.sqrt(2.0))
     asm.add_f64_const("c_inv_ln2", 1.0 / math.log(2.0))
+    asm.add_f64_const("c_exp_hi", 709.78271289338397)
+    asm.add_f64_const("c_exp_lo", -708.3964185322641)
     asm.add_f64_const("c_ln2_hi", 0.693147180369123816490)
     asm.add_f64_const("c_ln2_lo", 1.90821492927058770002e-10)
     asm.add_f64_const("c_ln_pi", math.log(math.pi))
@@ -233,11 +235,22 @@ def emit_math_routines(asm: Arm64Asm) -> None:
     asm.ret()
 
     # ---------------- _exp_f64: d0 -> d0 = exp(d0) ----------------
+    # Clamps overflow (> 709.78271289338397 -> +Inf) and underflow (< -708.3964185322641 -> 0.0)
+    # so IEEE-754 exponent construction never wraps around.
     # Preserves x19-x28, d8-d15, FP, LR. Clobbers x9-x11, d0-d5.
     asm.label("_exp_f64")
+    asm.fcmp_d(0, 0)
+    asm.b_cond("vs", "_exp_ret")  # NaN -> NaN
+    asm.ldr_d_lit(1, "c_exp_hi")
+    asm.fcmp_d(0, 1)
+    asm.b_cond("gt", "_exp_inf")
+    asm.ldr_d_lit(1, "c_exp_lo")
+    asm.fcmp_d(0, 1)
+    asm.b_cond("lt", "_exp_zero")
+
     asm.ldr_d_lit(1, "c_inv_ln2")
     asm.fmul_d(1, 0, 1)
-    asm.frintn_d(2, 1)  # d2 = k (nearest integer)
+    asm.frintn_d(2, 1)  # d2 = k (nearest integer in [-1022, 1024])
     asm.fcvtns_x_d(9, 2)  # x9 = k (int64)
     asm.ldr_d_lit(3, "c_ln2_hi")
     asm.fmsub_d(1, 2, 3, 0)  # d1 = x - k * ln2_hi
@@ -254,11 +267,26 @@ def emit_math_routines(asm: Arm64Asm) -> None:
     asm.fmadd_d(4, 4, 1, 5)  # 1 + r*(1/2 + ...)
     asm.fmadd_d(4, 4, 1, 5)  # 1 + r*(1 + ...)
 
-    # Scale by 2^k via IEEE-754 exponent
+    # Scale by 2^k via IEEE-754 exponent (split k == 1024 as 2 * 2^1023)
+    asm.cmp_imm(9, 1023)
+    asm.b_cond("le", "_exp_scale")
+    asm.sub_imm(9, 9, 1)
+    asm.fadd_d(4, 4, 4)
+    asm.label("_exp_scale")
     asm.add_imm(9, 9, 1023)
     asm.lsl_imm(9, 9, 52)
     asm.fmov_d_x(3, 9)
     asm.fmul_d(0, 4, 3)
+    asm.label("_exp_ret")
+    asm.ret()
+
+    asm.label("_exp_inf")
+    asm.mov_imm64(9, 0x7FF0000000000000)
+    asm.fmov_d_x(0, 9)
+    asm.ret()
+
+    asm.label("_exp_zero")
+    asm.ldr_d_lit(0, "c_zero")
     asm.ret()
 
     # ---------------- _lgamma_f64: d0 (> 0) -> d0 = lgamma(d0) ----------------
@@ -1062,7 +1090,7 @@ def emit_quickselect_routines(asm: Arm64Asm) -> None:
     asm.b_cond("hi", "_qs_part_done")
     asm.ldr_d_reg_lsl3(0, 0, 11)  # v = a[i]
     asm.fcmp_d(0, 5)
-    asm.b_cond("lt", "_qs_lt")
+    asm.b_cond("mi", "_qs_lt")  # Strictly ordered < (never treats NaN as LT)
     asm.b_cond("gt", "_qs_gt")
     asm.add_imm(11, 11, 1)
     asm.b("_qs_part")
@@ -1206,6 +1234,12 @@ def emit_quickselect_routines(asm: Arm64Asm) -> None:
     asm.label("_sum_div")
     asm.ucvtf_d_x(1, 20)
     asm.fdiv_d(0, 0, 1)
+    asm.fmov_x_d(9, 0)
+    asm.ubfx(10, 9, 52, 11)
+    asm.cmp_imm(10, 0x7FF)
+    asm.b_cond("ne", "_sum_mean_ok")
+    emit_exit(asm, 12)
+    asm.label("_sum_mean_ok")
     asm.str_d(0, 21, 40)  # out6[5] = mean
 
     asm.sub_imm(22, 20, 1)  # n - 1
@@ -1340,18 +1374,21 @@ def emit_add_prior_and_dummy_rss(asm: Arm64Asm) -> None:
     asm.add_imm(0, 0, 1)
     asm.b("_pdr_m")
 
-    # 2. SOC dummy residuals (K rows) if has_soc != 0
+    # 2. BGR (2010) eq. (9) SOC dummy residuals (K rows): diag(delta_i * ybar0_i) / mu
     asm.label("_pdr_soc")
     asm.cbz(25, "_pdr_sur")
     asm.ldr(23, 28, CTX_YBAR0)
     asm.ldr(24, 28, CTX_P)  # p
+    asm.ldr(14, 28, CTX_PRIOR_DELTA)
     asm.ldr(15, 28, CTX_E_SUR)  # reuse e_sur[K] scratch for row i residuals ea[0..K-1]!
     asm.movz(0, 0)  # i = 0
     asm.label("_soc_i")
     asm.cmp(0, 19)
     asm.b_cond("ge", "_pdr_sur")
-    asm.ldr_d_reg_lsl3(10, 23, 0)  # d10 = ybar0[i]
-    # Compute ea[a] = ((i==a ? 1 : 0) - sum_{lag=0..p-1} B_tmp[(lag*K+i)*K + a]) * y0
+    asm.ldr_d_reg_lsl3(10, 23, 0)  # ybar0[i]
+    asm.ldr_d_reg_lsl3(0, 14, 0)  # prior_delta[i]
+    asm.fmul_d(10, 10, 0)  # d10 = delta_i * ybar0[i]
+    # Compute ea[a] = ((i==a ? 1 : 0) - sum_{lag=0..p-1} B_tmp[(lag*K+i)*K + a]) * (delta_i * ybar0[i])
     asm.movz(1, 0)  # a = 0
     asm.label("_soc_ea_a")
     asm.cmp(1, 19)
@@ -2500,7 +2537,7 @@ def emit_stage3_posterior_sim(asm: Arm64Asm) -> None:
     asm.add_imm(26, 26, 1)
     asm.b("_irf_h")
 
-    # Scatter theta_r[0..n_irf_ser-1] into irf_draws[s * n_draws + r]
+    # Scatter theta_r[0..n_irf_ser-1] into irf_draws[s * n_draws + r] with strict finiteness guard
     asm.label("_irf_store")
     asm.ldr(9, 28, CTX_N_IRF_SER)
     asm.ldr(10, 28, CTX_IRF_DRAWS)
@@ -2511,6 +2548,10 @@ def emit_stage3_posterior_sim(asm: Arm64Asm) -> None:
     asm.cmp(12, 9)
     asm.b_cond("ge", "_sim_fcst")
     asm.ldr_d_reg_lsl3(0, 23, 12)
+    asm.fmov_x_d(13, 0)
+    asm.ubfx(14, 13, 52, 11)
+    asm.cmp_imm(14, 0x7FF)
+    asm.b_cond("eq", "_sim_nonfinite_fail")
     asm.str_d(0, 10, 0)
     asm.add(10, 10, 11)
     asm.add_imm(12, 12, 1)
@@ -2610,6 +2651,10 @@ def emit_stage3_posterior_sim(asm: Arm64Asm) -> None:
     asm.add(10, 10, 27)
     asm.ldr_d_reg_lsl3(1, 23, 10)
     asm.fadd_d(0, 0, 1)
+    asm.fmov_x_d(13, 0)
+    asm.ubfx(14, 13, 52, 11)
+    asm.cmp_imm(14, 0x7FF)
+    asm.b_cond("eq", "_sim_nonfinite_fail")
     asm.str_d_reg_lsl3(0, 23, 10)
     # fcst_draws[(h * K + j) * n_draws + r] = yp[j]
     asm.mul(11, 26, 19)
@@ -2620,6 +2665,9 @@ def emit_stage3_posterior_sim(asm: Arm64Asm) -> None:
     asm.str_d_reg_lsl3(0, 12, 11)
     asm.add_imm(27, 27, 1)
     asm.b("_fc_sh_j")
+
+    asm.label("_sim_nonfinite_fail")
+    emit_exit(asm, 12)
 
     asm.label("_fc_h_next")
     asm.add_imm(26, 26, 1)
@@ -3295,11 +3343,12 @@ def emit_entry_and_pipeline(asm: Arm64Asm) -> None:
     asm.add_imm(26, 26, 1)
     asm.b("_gram_a")
 
-    # Precompute unit SOC and SUR Gram matrices (P_soc1, Q_soc1, P_sur1, Q_sur1)
+    # Precompute unit BGR (2010) eq. (9) SOC (diag(delta_i * ybar0_i)) and SUR Gram matrices
     asm.label("_s1_dummies")
     asm.ldr(23, 28, CTX_YBAR0)
     asm.ldr(24, 28, CTX_P_SOC1)
     asm.ldr(26, 28, CTX_Q_SOC1)
+    asm.ldr(27, 28, CTX_PRIOR_DELTA)
     asm.movz(9, 0)  # l1 = 0..p-1
     asm.label("_dum_l1")
     asm.cmp(9, 20)
@@ -3313,7 +3362,9 @@ def emit_entry_and_pipeline(asm: Arm64Asm) -> None:
     asm.cmp(11, 19)
     asm.b_cond("ge", "_dum_l2_next")
     asm.ldr_d_reg_lsl3(0, 23, 11)
-    asm.fmul_d(0, 0, 0)  # ybar0[i]^2
+    asm.ldr_d_reg_lsl3(1, 27, 11)
+    asm.fmul_d(0, 0, 1)  # delta_i * ybar0[i]
+    asm.fmul_d(0, 0, 0)  # (delta_i * ybar0[i])^2
     asm.mul(12, 9, 19)
     asm.add(12, 12, 11)
     asm.mul(12, 12, 25)  # (l1*K + i)*M
@@ -3333,7 +3384,9 @@ def emit_entry_and_pipeline(asm: Arm64Asm) -> None:
     asm.cmp(11, 19)
     asm.b_cond("ge", "_dum_l1_next")
     asm.ldr_d_reg_lsl3(0, 23, 11)
-    asm.fmul_d(0, 0, 0)
+    asm.ldr_d_reg_lsl3(1, 27, 11)
+    asm.fmul_d(0, 0, 1)  # delta_i * ybar0[i]
+    asm.fmul_d(0, 0, 0)  # (delta_i * ybar0[i])^2
     asm.mul(12, 9, 19)
     asm.add(12, 12, 11)
     asm.mul(12, 12, 19)

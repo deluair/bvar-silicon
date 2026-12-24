@@ -1,5 +1,5 @@
 {
-  "dataset": "US Quarterly 8-Variable Macroeconomic Panel (Canonical GLP 2015 / Smets-Wouters BVAR)",
+  "dataset": "US Quarterly 8-Variable Macroeconomic Panel (FRED, BGR 2010 / GLP 2015 Conjugate NIW BVAR)",
   "data_provenance": "PRIMARY_SOURCE_FRED",
   "retrieved_utc": "2026-12-24T13:53:22Z",
   "sample_start": "1959Q1",
@@ -250,6 +250,7 @@
   "citations": [
     "Litterman, R. B. (1986). Forecasting with Bayesian Vector Autoregressions \u2014 Five Years of Experience. Journal of Business & Economic Statistics, 4(1), 25-38.",
     "Doan, T., Litterman, R., & Sims, C. (1984). Forecasting and Conditional Projection Using Realistic Prior Distributions. Econometric Reviews, 3(1), 1-100.",
+    "Sims, C. A. (1993). A Nine-Variable Probabilistic Macroeconomic Forecasting Model. In Business Cycles, Indicators, and Forecasting, NBER/University of Chicago Press, 179-212.",
     "Sims, C. A., & Zha, T. (1998). Bayesian Methods for Dynamic Multivariate Models. International Economic Review, 39(4), 949-968.",
     "Banbura, M., Giannone, D., & Reichlin, L. (2010). Large Bayesian Vector Auto Regressions. Journal of Applied Econometrics, 25(1), 71-92.",
     "Giannone, D., Lenza, M., & Primiceri, G. E. (2015). Prior Selection for Vector Autoregressions. Review of Economics and Statistics, 97(2), 436-451."

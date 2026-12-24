@@ -188,11 +188,11 @@ def _eval_posterior_and_logml(
         B0[i, i] = prior_delta[i]
     Psi0 = np.diag(psi)
 
-    # Dummy observations (SOC + SUR)
+    # Dummy observations: BGR (2010) eq. (9) SOC diag(delta_i * ybar0_i) / mu + Sims (1993) SUR
     Yd_rows: list[np.ndarray] = []
     Xd_rows: list[np.ndarray] = []
     if mu > 0.0:
-        Yd_soc = np.diag(ybar0) / mu
+        Yd_soc = np.diag(prior_delta * ybar0) / mu
         Xd_soc = np.zeros((K, M), dtype=np.float64)
         for lag in range(p):
             Xd_soc[:, lag * K : (lag + 1) * K] = Yd_soc

@@ -207,22 +207,22 @@ static void chol_solve_mat_neon(const double *L, const double *R, double *X, siz
         for (size_t k = 0; k < i; ++k) {
             axpy_neg_neon(Xi, X + k * nrhs, nrhs, L[i * n + k]);
         }
-        double d = L[i * n + i];
-        float64x2_t vd = vdupq_n_f64(d);
+        double inv_d = 1.0 / L[i * n + i];
+        float64x2_t vd = vdupq_n_f64(inv_d);
         size_t c = 0;
-        for (; c + 2 <= nrhs; c += 2) vst1q_f64(Xi + c, vdivq_f64(vld1q_f64(Xi + c), vd));
-        if (c < nrhs) Xi[c] /= d;
+        for (; c + 2 <= nrhs; c += 2) vst1q_f64(Xi + c, vmulq_f64(vld1q_f64(Xi + c), vd));
+        if (c < nrhs) Xi[c] *= inv_d;
     }
     for (size_t ii = n; ii-- > 0;) {
         double *Xi = X + ii * nrhs;
         for (size_t k = ii + 1; k < n; ++k) {
             axpy_neg_neon(Xi, X + k * nrhs, nrhs, L[k * n + ii]);
         }
-        double d = L[ii * n + ii];
-        float64x2_t vd = vdupq_n_f64(d);
+        double inv_d = 1.0 / L[ii * n + ii];
+        float64x2_t vd = vdupq_n_f64(inv_d);
         size_t c = 0;
-        for (; c + 2 <= nrhs; c += 2) vst1q_f64(Xi + c, vdivq_f64(vld1q_f64(Xi + c), vd));
-        if (c < nrhs) Xi[c] /= d;
+        for (; c + 2 <= nrhs; c += 2) vst1q_f64(Xi + c, vmulq_f64(vld1q_f64(Xi + c), vd));
+        if (c < nrhs) Xi[c] *= inv_d;
     }
 }
 
@@ -293,7 +293,16 @@ static double linear_quantile_bound(double *a, size_t n, size_t lo_bound, size_t
     return v0 + frac * (v1 - v0);
 }
 
-static void summarize_series_neon(double *arr, size_t n, double *out6) {
+static void *xcalloc(size_t n, size_t sz, int *oom) {
+    void *p = calloc(n, sz);
+    if (!p) *oom = 1;
+    return p;
+}
+
+static int summarize_series_neon(double *arr, size_t n, double *out6) {
+    for (size_t j = 0; j < n; ++j) {
+        if (!is_finite_f64(arr[j])) return 1;
+    }
     float64x2_t vsum0 = vdupq_n_f64(0.0);
     float64x2_t vsum1 = vdupq_n_f64(0.0);
     size_t i = 0;
@@ -305,12 +314,17 @@ static void summarize_series_neon(double *arr, size_t n, double *out6) {
     double sum = vaddvq_f64(vaddq_f64(vsum0, vsum1));
     if (i < n) sum += arr[i];
     out6[5] = sum / (double)n;
+    if (!is_finite_f64(out6[5])) return 1;
     size_t i50 = 0, i16 = 0, i05 = 0, i84 = 0, i95 = 0;
     out6[2] = linear_quantile_bound(arr, n, 0, n - 1, 0.50, &i50);
     out6[1] = linear_quantile_bound(arr, n, 0, i50, 0.16, &i16);
     out6[0] = linear_quantile_bound(arr, n, 0, i16, 0.05, &i05);
     out6[3] = linear_quantile_bound(arr, n, i50, n - 1, 0.84, &i84);
     out6[4] = linear_quantile_bound(arr, n, i84, n - 1, 0.95, &i95);
+    for (size_t k = 0; k < 6; ++k) {
+        if (!is_finite_f64(out6[k])) return 1;
+    }
+    return 0;
 }
 
 typedef struct {
@@ -405,7 +419,7 @@ static int eval_grid_point(
     }
     if (mu > 0.0) {
         for (size_t i = 0; i < K; ++i) {
-            double y0 = w->ybar0[i];
+            double y0 = w->prior_delta[i] * w->ybar0[i];
             for (size_t a = 0; a < K; ++a) {
                 double s_a = 0.0;
                 for (size_t lag = 0; lag < p; ++lag) s_a += w->B_tmp[(lag * K + i) * K + a];
@@ -487,7 +501,7 @@ static int eval_grid_point(
     }
     if (mu > 0.0) {
         for (size_t i = 0; i < K; ++i) {
-            double y0 = w->ybar0[i];
+            double y0 = w->prior_delta[i] * w->ybar0[i];
             for (size_t a = 0; a < K; ++a) {
                 double s_a = 0.0;
                 for (size_t lag = 0; lag < p; ++lag) s_a += w->B_tmp[(lag * K + i) * K + a];
@@ -634,47 +648,51 @@ int main(int argc, char **argv) {
     size_t out_doubles = (size_t)K + (size_t)n_grid + M * (size_t)K + (size_t)(K * K) * 2
                          + M * M + n_irf_series * 6 + n_fcst_series * 6;
     size_t out_bytes = 128 + out_doubles * 8;
-    uint8_t *out_buf = (uint8_t *)calloc(1, out_bytes);
+    int oom = 0;
+    uint8_t *out_buf = (uint8_t *)xcalloc(1, out_bytes, &oom);
 
-    w.ybar0 = (double *)calloc(K, 8);
-    w.X_col = (double *)calloc(M * T_pad, 8);
-    w.Y_col = (double *)calloc(K * T_pad, 8);
-    w.E_col = (double *)calloc(K * T_pad, 8);
-    w.P_data = (double *)calloc(M * M, 8);
-    w.Q_data = (double *)calloc(M * K, 8);
-    w.P_soc1 = (double *)calloc(M * M, 8);
-    w.Q_soc1 = (double *)calloc(M * K, 8);
-    w.P_sur1 = (double *)calloc(M * M, 8);
-    w.Q_sur1 = (double *)calloc(M * K, 8);
-    w.omega_inv = (double *)calloc(M, 8);
-    w.V_mat = (double *)calloc(M * M, 8);
-    w.L_mat = (double *)calloc(M * M, 8);
-    w.R_mat = (double *)calloc(M * K, 8);
-    w.B_tmp = (double *)calloc(M * K, 8);
-    w.Psi_tmp = (double *)calloc(K * K, 8);
-    w.L_Psi = (double *)calloc(K * K, 8);
-    w.L_inv = (double *)calloc(M * M, 8);
-    w.U_V = (double *)calloc(M * M, 8);
-    w.L_S_post = (double *)calloc(K * K, 8);
-    w.A_iw = (double *)calloc(K * K, 8);
-    w.X_iw = (double *)calloc(K * K, 8);
-    w.Sig_r = (double *)calloc(K * K, 8);
-    w.P_r = (double *)calloc(K * K, 8);
-    w.Z_B = (double *)calloc(M * K, 8);
-    w.W_B = (double *)calloc(M * K, 8);
-    w.B_r = (double *)calloc(M * K, 8);
-    w.theta_r = (double *)calloc((H_irf + 1) * K * K, 8);
-    w.y_hist = (double *)calloc((p + H_fcst) * K, 8);
-    w.eps_r = (double *)calloc(K, 8);
-    w.irf_draws = (double *)calloc(n_irf_series * n_draws, 8);
-    w.fcst_draws = (double *)calloc(n_fcst_series * n_draws, 8);
-    w.ar_G = (double *)calloc((p + 1) * (p + 1), 8);
-    w.ar_L = (double *)calloc((p + 1) * (p + 1), 8);
-    w.ar_rhs = (double *)calloc(p + 1, 8);
-    w.ar_beta = (double *)calloc(p + 1, 8);
-    w.ar_e = (double *)calloc(T_pad, 8);
+    w.ybar0 = (double *)xcalloc(K, 8, &oom);
+    w.X_col = (double *)xcalloc(M * T_pad, 8, &oom);
+    w.Y_col = (double *)xcalloc(K * T_pad, 8, &oom);
+    w.E_col = (double *)xcalloc(K * T_pad, 8, &oom);
+    w.P_data = (double *)xcalloc(M * M, 8, &oom);
+    w.Q_data = (double *)xcalloc(M * K, 8, &oom);
+    w.P_soc1 = (double *)xcalloc(M * M, 8, &oom);
+    w.Q_soc1 = (double *)xcalloc(M * K, 8, &oom);
+    w.P_sur1 = (double *)xcalloc(M * M, 8, &oom);
+    w.Q_sur1 = (double *)xcalloc(M * K, 8, &oom);
+    w.omega_inv = (double *)xcalloc(M, 8, &oom);
+    w.V_mat = (double *)xcalloc(M * M, 8, &oom);
+    w.L_mat = (double *)xcalloc(M * M, 8, &oom);
+    w.R_mat = (double *)xcalloc(M * K, 8, &oom);
+    w.B_tmp = (double *)xcalloc(M * K, 8, &oom);
+    w.Psi_tmp = (double *)xcalloc(K * K, 8, &oom);
+    w.L_Psi = (double *)xcalloc(K * K, 8, &oom);
+    w.L_inv = (double *)xcalloc(M * M, 8, &oom);
+    w.U_V = (double *)xcalloc(M * M, 8, &oom);
+    w.L_S_post = (double *)xcalloc(K * K, 8, &oom);
+    w.A_iw = (double *)xcalloc(K * K, 8, &oom);
+    w.X_iw = (double *)xcalloc(K * K, 8, &oom);
+    w.Sig_r = (double *)xcalloc(K * K, 8, &oom);
+    w.P_r = (double *)xcalloc(K * K, 8, &oom);
+    w.Z_B = (double *)xcalloc(M * K, 8, &oom);
+    w.W_B = (double *)xcalloc(M * K, 8, &oom);
+    w.B_r = (double *)xcalloc(M * K, 8, &oom);
+    w.theta_r = (double *)xcalloc((H_irf + 1) * K * K, 8, &oom);
+    w.y_hist = (double *)xcalloc((p + H_fcst) * K, 8, &oom);
+    w.eps_r = (double *)xcalloc(K, 8, &oom);
+    w.irf_draws = (double *)xcalloc(n_irf_series * n_draws, 8, &oom);
+    w.fcst_draws = (double *)xcalloc(n_fcst_series * n_draws, 8, &oom);
+    w.ar_G = (double *)xcalloc((p + 1) * (p + 1), 8, &oom);
+    w.ar_L = (double *)xcalloc((p + 1) * (p + 1), 8, &oom);
+    w.ar_rhs = (double *)xcalloc(p + 1, 8, &oom);
+    w.ar_beta = (double *)xcalloc(p + 1, 8, &oom);
+    w.ar_e = (double *)xcalloc(T_pad, 8, &oom);
 
-    if (!out_buf || !w.irf_draws || !w.fcst_draws || !w.X_col) return 6;
+    if (oom) {
+        munmap(mapped, fsize);
+        return 6;
+    }
 
     double *out_ptr = (double *)(out_buf + 128);
     w.psi = out_ptr; out_ptr += K;
@@ -751,11 +769,13 @@ int main(int argc, char **argv) {
     for (size_t l1 = 0; l1 < p; ++l1) {
         for (size_t l2 = 0; l2 < p; ++l2) {
             for (size_t i = 0; i < K; ++i) {
-                w.P_soc1[(l1 * K + i) * M + (l2 * K + i)] = w.ybar0[i] * w.ybar0[i];
+                double s_i = w.prior_delta[i] * w.ybar0[i];
+                w.P_soc1[(l1 * K + i) * M + (l2 * K + i)] = s_i * s_i;
             }
         }
         for (size_t i = 0; i < K; ++i) {
-            w.Q_soc1[(l1 * K + i) * K + i] = w.ybar0[i] * w.ybar0[i];
+            double s_i = w.prior_delta[i] * w.ybar0[i];
+            w.Q_soc1[(l1 * K + i) * K + i] = s_i * s_i;
         }
     }
     {
@@ -900,7 +920,10 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        for (size_t s = 0; s < n_irf_series; ++s) w.irf_draws[s * n_draws + r] = w.theta_r[s];
+        for (size_t s = 0; s < n_irf_series; ++s) {
+            if (!is_finite_f64(w.theta_r[s])) return 12;
+            w.irf_draws[s * n_draws + r] = w.theta_r[s];
+        }
 
         memcpy(w.y_hist, Y_raw + (T - p) * K, p * K * sizeof(double));
         for (size_t h = 0; h < H_fcst; ++h) {
@@ -916,16 +939,17 @@ int main(int argc, char **argv) {
             }
             for (size_t j = 0; j < K; ++j) {
                 yp[j] += dot_neon(w.P_r + j * K, w.eps_r, j + 1);
+                if (!is_finite_f64(yp[j])) return 12;
                 w.fcst_draws[(h * K + j) * n_draws + r] = yp[j];
             }
         }
     }
 
     for (size_t s = 0; s < n_irf_series; ++s) {
-        summarize_series_neon(w.irf_draws + s * n_draws, n_draws, w.irf_bands + s * 6);
+        if (summarize_series_neon(w.irf_draws + s * n_draws, n_draws, w.irf_bands + s * 6) != 0) return 12;
     }
     for (size_t s = 0; s < n_fcst_series; ++s) {
-        summarize_series_neon(w.fcst_draws + s * n_draws, n_draws, w.fcst_bands + s * 6);
+        if (summarize_series_neon(w.fcst_draws + s * n_draws, n_draws, w.fcst_bands + s * 6) != 0) return 12;
     }
 
     uint64_t t_end = read_cntvct();
