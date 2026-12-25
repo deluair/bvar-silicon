@@ -756,6 +756,10 @@ class Arm64Asm:
         defgh = imm8 & 0x1F
         self.emit(0x4F00E400 | (abc << 16) | (defgh << 5) | _check_reg(vd))
 
+    def movi_2d_zero(self, vd: int) -> None:
+        """MOVI Vd.2D, #0 (dependency-breaking Apple Silicon zero idiom, no false RAW!)."""
+        self.emit(0x6F00E400 | _check_reg(vd))
+
     def dup_v8h_gp(self, vd: int, rn: int) -> None:
         """DUP Vd.8H, Wn (broadcast 16-bit GP value across 8 int16 lanes)."""
         self.emit(0x4E020C00 | (_check_reg(rn) << 5) | _check_reg(vd))
@@ -828,6 +832,27 @@ class Arm64Asm:
     def fmla_2d(self, vd: int, vn: int, vm: int) -> None:
         """FMLA Vd.2D, Vn.2D, Vm.2D (2-wide FP64 SIMD fused multiply-accumulate)."""
         self.emit(0x4E60CC00 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def fmla_2d_elem0(self, vd: int, vn: int, vm: int) -> None:
+        """FMLA Vd.2D, Vn.2D, Vm.D[0] (2-wide FP64 indexed-element FMA, zero DUP)."""
+        self.emit(0x4FC01000 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def fmls_2d_elem0(self, vd: int, vn: int, vm: int) -> None:
+        """FMLS Vd.2D, Vn.2D, Vm.D[0] (2-wide FP64 indexed-element FMS, zero DUP)."""
+        self.emit(0x4FC05000 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def fmul_2d_elem0(self, vd: int, vn: int, vm: int) -> None:
+        """FMUL Vd.2D, Vn.2D, Vm.D[0] (2-wide FP64 indexed-element multiply, zero DUP)."""
+        self.emit(0x4FC09000 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def ld1r_2d_post8(self, vt: int, rn: int) -> None:
+        """LD1R {Vt.2D}, [Xn], #8 (load & broadcast FP64 to both lanes, post-inc +8)."""
+        self.emit(0x4DDFCC00 | (_check_reg(rn) << 5) | _check_reg(vt))
+
+    def ld1r_2d_post_reg(self, vt: int, rn: int, rm: int) -> None:
+        """LD1R {Vt.2D}, [Xn], Xm (load & broadcast FP64 to both lanes, post-inc +Xm)."""
+        assert rm != 31, "Register stride cannot be XZR/SP (31)"
+        self.emit(0x4DC0CC00 | (_check_reg(rm, allow_31=False) << 16) | (_check_reg(rn) << 5) | _check_reg(vt))
 
     def fsqrt_2d(self, vd: int, vn: int) -> None:
         """FSQRT Vd.2D, Vn.2D"""

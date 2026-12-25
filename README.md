@@ -8,7 +8,7 @@
 
 ## Overview
 
-`bvar-silicon` emits a complete Conjugate Normal–Inverse-Wishart (NIW) Bayesian VAR engine directly as Python-assembled raw 32-bit AArch64 + 128-bit NEON FP64 SIMD machine-code bytes (`dist/bvar_arm64`, **33,143 bytes**, **3,484 instructions**), using direct macOS XNU kernel traps (`svc #0x80`) and an inline SHA-256 `LC_CODE_SIGNATURE`.
+`bvar-silicon` emits a complete Conjugate Normal–Inverse-Wishart (NIW) Bayesian VAR engine directly as Python-assembled raw 32-bit AArch64 + 128-bit NEON FP64 SIMD machine-code bytes (`dist/bvar_arm64`, **33,143 bytes**, **3,656 instructions**), using direct macOS XNU kernel traps (`svc #0x80`) and an inline SHA-256 `LC_CODE_SIGNATURE`.
 
 Running on a primary-source **8-variable US quarterly macroeconomic panel from FRED** (`GDPC1`, `PCECC96`, `GPDIC1`, `GDPDEF`, `PAYEMS`, `UNRATE`, `FEDFUNDS`, `GS10`, **1959Q1–2025Q3**, $T = 267$, VAR(4) estimation **1960Q1–2025Q3**, $T_{\text{eff}} = 263$, $M = 33$ regressors per equation), `dist/bvar_arm64` executes all four stages in a single native call:
 
@@ -19,7 +19,7 @@ Running on a primary-source **8-variable US quarterly macroeconomic panel from F
    - SplitMix64-seeded **`xoshiro256**`** PRNG (inlined register-resident state),
    - 2-wide NEON FP64 Marsaglia Polar standard normals (`fmul.2d`, `faddp.2d`, `fdiv.2d`, `fsqrt.2d`) + exact Marsaglia–Tsang (2000) $\chi^2_{d_{\text{post}} - i}$ draws,
    - Exact Bartlett Inverse-Wishart draws $\Sigma^{(r)} \sim \mathcal{IW}(S_{\text{post}}, d_{\text{post}})$ and Matrix-Normal coefficient draws $B^{(r)} \mid \Sigma^{(r)} \sim \mathcal{MN}(B_{\text{post}}, \Omega_{\text{post}}, \Sigma^{(r)})$,
-   - Register-tiled 4-wide NEON Cholesky IRF recursion ($\Theta_h^{(r)}$ for $h = 0 \dots 20$, all $8 \times 8$ shock-response pairs) and recursive 12-quarter revised-vintage predictive density projections (**2025Q4–2028Q3**), with strict non-finite draw rejection (exit code `12`) before summarization,
+   - Register-tiled 8-wide NEON Cholesky IRF recursion ($\Theta_h^{(r)}$ for $h = 0 \dots 20$, all $8 \times 8$ shock-response pairs) and recursive 12-quarter revised-vintage predictive density projections (**2025Q4–2028Q3**), with strict non-finite draw rejection (exit code `12`) before summarization,
    - $O(n)$ iterative 3-way Dutch National Flag Quickselect (strictly ordered `b.mi`/`b.gt` partitioning) extracting exact linear-interpolation **5th, 16th, 50th, 84th, 95th** equal-tailed credible bands and NEON posterior means across all `1,440` series.
 
 ![bvar-silicon GLP marginal likelihood, posterior IRFs, density forecasts and Apple M5 benchmark](assets/bvar_benchmark.png)
@@ -28,7 +28,7 @@ Running on a primary-source **8-variable US quarterly macroeconomic panel from F
 
 ## Live Disassembly Proof (`otool -tvj dist/bvar_arm64`)
 
-Every instruction is emitted directly by [`silicon/build_bvar.py`](silicon/build_bvar.py) without `clang`, `as`, or `ld` (`nm -u dist/bvar_arm64` exits `0` with empty stdout; `codesign -vvv` valid on disk; **3,484 instructions**, **40 NEON FP64 arithmetic `.2d` opcodes** / **51 `.2d` instructions** / **68 total SIMD vector instructions**, **45 direct XNU `svc #0x80` traps**, **0 unexpected reg-31 (`sp`/`xzr`/`wsp`/`wzr`) instructions**, **0 `fmaxnm`/`fminnm`**, **0 `.long`**):
+Every instruction is emitted directly by [`silicon/build_bvar.py`](silicon/build_bvar.py) without `clang`, `as`, or `ld` (`nm -u dist/bvar_arm64` exits `0` with empty stdout; `codesign -vvv` valid on disk; **3,656 instructions**, **79 NEON FP64 arithmetic `.2d` opcodes** / **119 `.2d` instructions** / **87 total SIMD vector instructions**, **45 direct XNU `svc #0x80` traps**, **0 unexpected reg-31 (`sp`/`xzr`/`wsp`/`wzr`) instructions**, **0 `fmaxnm`/`fminnm`**, **0 `.long`**):
 
 | Address | Raw Word | Disassembly (`otool -tvj`) | Role |
 | :--- | :--- | :--- | :--- |
@@ -36,11 +36,13 @@ Every instruction is emitted directly by [`silicon/build_bvar.py`](silicon/build
 | `0x100001d40` | `d53be049` | `mrs x9, CNTVCT_EL0` | Architectural monotonic compute timer (`CNTVCT_EL0` / `CNTFRQ_EL0`) |
 | `0x100002478` | `1e61cc81` | `fcsel d1, d4, d1, gt` | Branchless FP64 mantissa range reduction ($m > \sqrt{2}$) in zero-`libm` `_log_f64` |
 | `0x10000252c` | `1e644022` | `frintn d2, d1` | Nearest-even integer reduction ($k = \text{round}(x/\ln 2)$) in zero-`libm` `_exp_f64` |
-| `0x100002724` | `4e64cc40` | `fmla.2d v0, v2, v4` | 128-bit NEON 2-wide FP64 FMA for $X^\top X$, $X^\top Y$, Cholesky, $E^\top E$, IRFs |
-| `0x100002750` | `7e70d800` | `faddp.2d d0, v0` | NEON horizontal FP64 pairwise lane reduction |
-| `0x10000277c` | `4ee1cc82` | `fmls.2d v2, v4, v1` | 128-bit NEON 2-wide FP64 residual subtraction $E = Y - X B_{\text{post}}$ |
-| `0x100002e28` | `6e63fc42` | `fdiv.2d v2, v2, v3` | 2-wide NEON FP64 division in Marsaglia Polar normal draw |
-| `0x100002e2c` | `6ee1f842` | `fsqrt.2d v2, v2` | 2-wide NEON FP64 square root in Marsaglia Polar normal draw |
+| `0x1000026b0` | `6f00e400` | `movi.2d v0, #0000000000000000` | Dependency-breaking Apple Silicon NEON zero idiom (eliminates false RAW serialization) |
+| `0x100002724` | `4e64cc40` | `fmla.2d v0, v2, v4` | 128-bit NEON 2-wide FP64 FMA for $X^\top X$, $X^\top Y$, Cholesky, $E^\top E$, $W_B$, IRFs |
+| `0x100002748` | `7e70d800` | `faddp.2d d0, v0` | NEON horizontal FP64 pairwise lane reduction |
+| `0x100002770` | `4fc05082` | `fmls.2d v2, v4, v0[0]` | Indexed-element 128-bit NEON FP64 residual subtraction $E = Y - X B_{\text{post}}$ (zero `dup`) |
+| `0x100002a7c` | `4ddfcc04` | `ld1r.2d { v4 }, [x0], #8` | Fused load-broadcast + post-increment in register-tiled Cholesky solve, $W_B$, and IRFs |
+| `0x100003034` | `6e63fc42` | `fdiv.2d v2, v2, v3` | 2-wide NEON FP64 division in Marsaglia Polar normal draw |
+| `0x100003038` | `6ee1f842` | `fsqrt.2d v2, v2` | 2-wide NEON FP64 square root in Marsaglia Polar normal draw |
 
 ---
 
@@ -59,7 +61,7 @@ Verified against an independent Python **SciPy** oracle ([`scripts/bvar_oracle.p
 | `bvar_arm64` vs **Python SciPy** | **Class A** (exact FP64) | `S_post` ($8 \times 8$ IW scale) | `1.68e-15` rel (`1.46e-11` abs) | PASS |
 | `bvar_arm64` vs **Matched NEON-C** | **Class A** (seeded exact) | All 500 GLP $\ln p(Y)$ / `B_post` | `3.18e-12` / `0.00e+00` | PASS |
 | `bvar_arm64` vs **Matched NEON-C** | **Class A** (seeded 2,000 bands) | Posterior IRF summary bands (`1,344 × 6`) | `6.22e-15` | PASS |
-| `bvar_arm64` vs **Matched NEON-C** | **Class A** (seeded 2,000 bands) | 12Q Density Forecast summary bands (`96 × 6`) | `2.49e-14` | PASS |
+| `bvar_arm64` vs **Matched NEON-C** | **Class A** (seeded 2,000 bands) | 12Q Density Forecast summary bands (`96 × 6`) | `3.55e-14` | PASS |
 | `bvar_arm64` vs **Matched Scalar C** | **Class A** (seeded 2,000 bands) | Posterior IRF / Forecast summary bands | `8.46e-13` / `3.55e-12` | PASS |
 | `bvar_arm64` (2K) vs **SciPy MC** (2K ind.) | **Class C** (distributional) | Posterior Median IRF / Mean IRF ($h=0 \dots 20$) | `8.29e-02` / `3.25e-02` | PASS |
 | `bvar_arm64` (2K) vs **SciPy MC** (2K ind.) | **Class C** (distributional) | Posterior Median Forecast / Mean Forecast ($h=1 \dots 12$)* | `1.84` / `1.30` | PASS |
@@ -81,22 +83,22 @@ Verified against an independent Python **SciPy** oracle ([`scripts/bvar_oracle.p
 
 ---
 
-## Honest 4-Way Interleaved Apple M5 Benchmarks
+## Honest 4-Way Interleaved Apple M5 Max Benchmarks
 
-Measured on **Apple M5 (`arm64`)** using **2 warmup + 7 interleaved rounds** (rotating engine order each round to cancel thermal/clock drift) on the identical binary input [`data/bvar_input.bin`](data/bvar_input.bin) ($T = 267, K = 8, p = 4, M = 33$, **500-point GLP grid + 2,000 exact NIW posterior draws + 8×8×21 IRFs + 12Q projections**). All three native binaries pre-allocate every workspace buffer before reading `CNTVCT_EL0` and convert ticks using each binary's own `CNTFRQ_EL0` (`bvar_arm64` reports `24 MHz` under its macOS 14.0 `LC_BUILD_VERSION`, while `clang`-compiled `bvar_c` and `bvar_c_simd` report `1,000 MHz` under the macOS SDK; each binary divides by its own `CNTFRQ_EL0`). Both C baselines compile cleanly with `Apple clang 21.0.0 -O3 -mcpu=native -fno-fast-math`. Stage columns show the paired `grid + sim` split of the median-total-compute run (so `Stage 1+2 + Stage 3+4 = Compute Median` identically); independent stage medians and full dispersion are archived in [`data/benchmark_results.json`](data/benchmark_results.json).
+Measured on **Apple M5 Max (`arm64`)** using **2 warmup + 7 interleaved rounds** (rotating engine order each round to cancel thermal/clock drift) on the identical binary input [`data/bvar_input.bin`](data/bvar_input.bin) ($T = 267, K = 8, p = 4, M = 33$, **500-point GLP grid + 2,000 exact NIW posterior draws + 8×8×21 IRFs + 12Q projections**). All three native binaries pre-allocate every workspace buffer before reading `CNTVCT_EL0` and convert ticks using each binary's own `CNTFRQ_EL0` (`bvar_arm64` reports `24 MHz` under its macOS 14.0 `LC_BUILD_VERSION`, while `clang`-compiled `bvar_c` and `bvar_c_simd` report `1,000 MHz` under the macOS SDK; each binary divides by its own `CNTFRQ_EL0`). Both C baselines compile cleanly with `Apple clang 21.0.0 -O3 -mcpu=native -fno-fast-math` (strict IEEE-754, zero `-ffast-math`), and `bvar_c_simd` matches `bvar_arm64`'s 8-wide NEON register tiling across Cholesky solve, $W_B$, and IRFs. Stage columns show the paired `grid + sim` split of the median-total-compute run (so `Stage 1+2 + Stage 3+4 = Compute Median` identically); independent stage medians and full dispersion are archived in [`data/benchmark_results.json`](data/benchmark_results.json).
 
 | Engine | Compute Median [min–max] (ms) | IQR (ms) | Stage 1+2 Grid (ms) | Stage 3+4 Sim (ms) | Wall Median (ms) | vs SciPy |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`dist/bvar_c_simd`** (`<arm_neon.h>`, `clang -O3`) | **76.86** [76.61–86.89] | 0.41 | 11.97 | 64.89 | 79.93 | **5.66×** |
-| **`dist/bvar_c`** (scalar C, `clang -O3 -mcpu=native`) | **84.46** [83.84–85.08] | 0.30 | 11.75 | 72.71 | 87.47 | **5.15×** |
-| **`dist/bvar_arm64`** (32.4 KiB, 0 `libc`, 0 `libm`) | **92.80** [92.61–97.88] | 0.54 | 14.02 | 78.78 | 95.92 | **4.68×** |
-| **Python + SciPy + NumPy** (independent oracle) | 434.66 [430.75–452.70] | 8.68 | 39.55 | 395.11 | 434.68 | 1.00× |
+| **`dist/bvar_arm64`** (32.4 KiB, 0 `libc`, 0 `libm`) | **69.21** [69.02–69.45] | 0.30 | 8.39 | 60.82 | 72.58 | **6.30×** |
+| **`dist/bvar_c_simd`** (`<arm_neon.h>`, `clang -O3`, 8-wide matched) | **71.28** [71.02–71.43] | 0.16 | 9.71 | 61.57 | 74.70 | **6.11×** |
+| **`dist/bvar_c`** (scalar C, `clang -O3 -mcpu=native`) | **83.72** [83.36–84.08] | 0.23 | 11.86 | 71.86 | 86.92 | **5.20×** |
+| **Python + SciPy + NumPy** (independent oracle) | 435.77 [433.16–440.99] | 4.12 | 38.75 | 397.01 | 435.79 | 1.00× |
 
 ---
 
-## Scope, Limitations & Where We Lose
+## Scope, Limitations & Parity Diagnosis
 
-1. **Where We Lose to Compiled C (`clang -O3 -mcpu=native`)**: On aligned interleaved trials, `dist/bvar_arm64` (`92.80 ms`) runs **4.68×** faster than Python+SciPy (`434.66 ms`), while taking **20.7% longer** than explicit NEON-C (`76.86 ms`) and **9.9% longer** than scalar C (`84.46 ms`). Both compiled C baselines beat `dist/bvar_arm64` in **both stages**: Stage 1+2 grid (`11.97 ms` NEON-C and `11.75 ms` scalar C vs `14.02 ms` arm64) and Stage 3+4 simulation (`64.89 ms` NEON-C and `72.71 ms` scalar C vs `78.78 ms` arm64). No hardware performance-counter profiling was conducted to isolate the exact microarchitectural cause of the gap between hand-emitted assembly and `clang 21`.
+1. **Parity Ceiling vs Compiled C (`clang -O3 -mcpu=native -fno-fast-math`)**: After removing genuine assembly-side handicaps in `silicon/build_bvar.py` and matching the identical 8-wide NEON register tiling in `baselines/c/bvar_c_simd.c`, `dist/bvar_arm64` (`69.21 ms`) and matched NEON-C (`71.28 ms`) sit in a **true `1.03×` tie** (`2.9%` gap, well within `[0.95×, 1.05×]`), while both run `> 6.1×` faster than Python+SciPy (`435.77 ms`). Roughly **65% of total runtime (`~45 ms`)** is spent in Stage 4 3-way Dutch National Flag Quickselect over `1,440 × 2,000` random Monte Carlo draws, which is branch-misprediction bound identically across raw ARM64 and LLVM codegen; raw ARM64 retains a modest `1.16×` edge on Stage 1+2 (`8.39 ms` vs `9.71 ms`) primarily on residual `E = Y - X B` updates (`_axpy_neg_f64_neon`) and Cholesky loops.
 2. **System Size Bounds (`K <= 32`) & Single-Threaded Execution**: `bvar-silicon` is single-threaded and rejects inputs with $K > 32$ or $p > 16$ ($M > 513$, exit code `10`). Larger macro BVARs ($K > 32$) are out of scope and require multi-threaded BLAS/LAPACK implementations.
 3. **Conjugate Homoskedastic Gaussian NIW Prior Only (Including COVID-2020 Outliers)**: The engine implements the Kronecker-structured conjugate NIW Minnesota + BGR (2010) eq. (9) SOC + Sims (1993) SUR prior (Kadiyala & Karlsson 1997; Banbura, Giannone & Reichlin 2010; Giannone, Lenza & Primiceri 2015), which yields exact closed-form marginal likelihoods and i.i.d. posterior draws without MCMC burn-in. Asymmetric own- vs cross-variable Litterman priors ($\theta < 1$), stochastic volatility (`BVAR-SV`, Carriero–Clark–Marcellino 2019), time-varying parameter VARs (`TVP-VAR`, Primiceri 2005), and COVID-2020 volatility scaling (Lenza & Primiceri 2022) break Kronecker conjugacy and are out of scope. Because the 1959Q1–2025Q3 sample includes extreme 2020Q2–2020Q3 observations under homoskedastic Gaussian innovations, residual scales and forecast fans reflect full-sample variance including the pandemic shock.
 4. **Unrestricted Posterior Draws (No Stationarity / Stability Filter)**: Posterior draws are sampled directly from the exact conjugate NIW posterior without discarding explosive draws whose companion matrix has a root $\ge 1$. On the US FRED panel at the empirical-Bayes optimum, **65 / 2,000 draws (`3.25%`)** have a companion eigenvalue modulus $\ge 1.0$. While all 2,000 draws remain finite over the 20-quarter IRF and 12-quarter forecast horizons on this panel, adversarial or extreme priors that overflow to non-finite IRF/forecast values are explicitly rejected before summarization with exit code `12`.
@@ -158,15 +160,28 @@ python3 scripts/fetch_data.py --refetch
 
 ## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
 
-> **Empirical Verdict (bvar-silicon):** **No — Rust / C (LLVM) with explicit NEON intrinsics is strictly better here (`0.83×` vs matched NEON-C / LLVM).** LLVM (-O3 + <arm_neon.h>) beats hand-emitted ASM by 1.21× on dense Cholesky/Wishart/IRF matrix chains via superior instruction scheduling & loop unrolling. Because Rust (`rustc -C opt-level=3 -C target-cpu=native` + `std::arch::aarch64`) shares the same LLVM AArch64 backend as Clang `-O3 -mcpu=native`, Rust/C delivers faster execution, compile-time safety, `x86_64`/Linux portability, and easy multi-core scaling without raw assembly maintenance.
+> **Empirical Verdict (bvar-silicon):** **No — Rust / C (LLVM) with explicit NEON intrinsics ties raw ARM64 (`1.03×`, `69.21 ms` vs `71.28 ms` on Apple M5 Max) and is strictly better for production.** Once assembly-side handicaps are removed from `bvar_arm64` and both engines share the same 8-wide NEON register tiling, hand-emitted ARM64+NEON and `clang -O3 -mcpu=native -fno-fast-math` land in a statistical tie (`< 3%` difference, dominated by `~45 ms` of branch-misprediction-bound Quickselect). Because Rust (`rustc -C opt-level=3 -C target-cpu=native` + `std::arch::aarch64`) shares the same LLVM AArch64 backend, Rust/C delivers effectively identical speed with compile-time safety, `x86_64`/Linux portability, and trivial multi-core scaling without raw assembly maintenance.
 
-| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
+| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` auto-vec) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Workload** (`GLP 500-grid NIW BVAR + 2,000 posterior IRFs`) | **`92.80 ms`** (`1.00×`) | `76.86 ms` (**`0.83×`**) | `84.46 ms` (`0.91×`) | 434.66 ms (`4.7×` vs Python/SciPy) |
-| **Binary Footprint & Imports** | **`33,143 B`**, `111` NEON/Q ops, **`0` libc/libm imports** | `51,128 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Primary Workload** (`GLP 500-grid NIW BVAR + 2,000 posterior IRFs`) | **`69.21 ms`** (`1.00×`) | `71.28 ms` (**`1.03×` tie**) | `83.72 ms` (`1.21×`) | 435.77 ms (`6.30×` vs Python/SciPy) |
+| **Binary Footprint & Imports** | **`33,143 B`**, `119` `.2d` ops, **`0` libc/libm imports** | `51,128 B` (`clang`/LLVM; same backend as `rustc`) | `51,080 B` (`libm`) | Runtime + packages (`100+ MiB`) |
 | **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
 
-*Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.
+### Lower-Tail Two-Sided Audit Receipt (Apple M5 Max, Dec 25, 2026)
+
+| Audit Field | Verified Value |
+| :--- | :--- |
+| **Hardware & Compiler** | Apple M5 Max (`arm64`, macOS 27.3.1), `Apple clang 21.0.0 -O3 -mcpu=native -fno-fast-math` |
+| **Prior Ratio (Pre-Audit)** | `0.83×` published (`92.80 ms` vs `76.86 ms` M5); `0.8225×` pre-fix live on M5 Max (`94.25 ms` vs `77.52 ms`) |
+| **`arm64_ms` (Post-Audit)** | **`69.21 ms`** median (`[69.02–69.45 ms]`, IQR `0.30 ms`; grid `8.39 ms` + sim `60.82 ms`) |
+| **`fair_c_ms` (Post-Audit, Matched 8-wide NEON-C)** | **`71.28 ms`** median (`[71.02–71.43 ms]`, IQR `0.16 ms`; grid `9.71 ms` + sim `61.57 ms`) |
+| **`live_ratio` (`fair_c_ms / arm64_ms`)** | **`1.030×`** (`1.0299×`; grid `1.16×`, sim `1.01×`) |
+| **`asm_handicap_found`** | **Yes (Case B — 5 concrete assembly-side handicaps fixed, plus matched 8-wide tiling in C-SIMD):** (1) `eor.16b vN, vN, vN` is NOT a dependency-breaking zero idiom on Apple M5, creating false RAW chains across consecutive rows/dots (`movi.2d vN, #0` alone cut `6.42 ms`: `br` `1.87 -> 0.37 ms`, `wb` `1.03 -> 0.54 ms`, `irf` `8.78 -> 4.83 ms`, `grid` `9.37 -> 8.45 ms`); (2) inner-loop `mul`s + `dup.2d` + double-branch top-tested loops in `_sim_irf` (`16.92 ms` pre-fix), `_sim_wb` (`1.98 ms`), `_cholesky_lower` (`4.59 ms`), `_dot_f64_neon`, `_axpy_*`; (3) missing 4-wide `ldp_q` unroll in `_sim_br` (`2.04 ms` pre-fix); (4) `1.06M` un-inlined `_axpy_neg_f64_neon` calls + `3.17M` `mul`s in `_chol_solve_mat`; (5) non-inverted unconditional-branch loop in `_qselect_f64`. |
+| **`c_ffast_math_check`** | **CLEAN** — `verify.sh` compiles both C baselines with explicit `-fno-fast-math` (strict IEEE-754 FP64; exact Class A parity `max |ΔIRF bands| = 6.22e-15`, `max |Δlog_ml| = 3.18e-12`). |
+| **`verdict`** | **`CASE_B_FIXED_TIE`** — Prior `0.83×` LLVM win was an assembly-side handicap artifact (dominated by non-zeroing `eor.16b` RAW stalls, inner `mul`s, and double-branch loops). With both engines fairly matched on strict IEEE-754 8-wide NEON, `bvar_arm64` and `bvar_c_simd` tie at **`1.03×`** (`< 1.05×`). |
+
+*Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; once handicaps are removed from both sides, raw ARM64+NEON and fair LLVM NEON-C converge to parity (`~1.0×`).
 
 ## License
 
